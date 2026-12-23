@@ -5,15 +5,21 @@
 # stock worker and non-network subcommands keep their historical behavior.
 set -eu
 
+find_real() {
+	name=$1
+	for dir in /usr/bin /bin /usr/sbin /sbin; do
+		if [ -x "$dir/$name" ]; then
+			printf '%s\n' "$dir/$name"
+			return 0
+		fi
+	done
+	return 1
+}
+
 self=$(basename "$0")
 real=${ARTEX_SOCKS_WRAP_REAL:-}
 if [ -z "$real" ]; then
-	for dir in /usr/bin /bin /usr/sbin /sbin; do
-		if [ -x "$dir/$self" ]; then
-			real=$dir/$self
-			break
-		fi
-	done
+	real=$(find_real "$self" || true)
 fi
 if [ -z "$real" ] || [ ! -x "$real" ]; then
 	echo "artex-socks-wrap: real command for $self not found" >&2
@@ -33,7 +39,11 @@ case $proxy in
 	*) exec "$real" "$@" ;;
 esac
 
-command -v proxychains4 >/dev/null 2>&1 || exec "$real" "$@"
+proxychains_bin=${ARTEX_PROXYCHAINS_BIN:-}
+if [ -z "$proxychains_bin" ]; then
+	proxychains_bin=$(find_real proxychains4 || find_real proxychains || true)
+fi
+[ -n "$proxychains_bin" ] && [ -x "$proxychains_bin" ] || exec "$real" "$@"
 
 # Drop optional credentials and path/query components. ARTEX task SOCKS proxies
 # are normally unauthenticated container-local endpoints.
@@ -50,7 +60,26 @@ case $port in
 	""|*[!0-9]*) exec "$real" "$@" ;;
 esac
 
+# proxychains-ng accepts numeric proxy endpoints most consistently across the
+# Debian/Kali builds we ship. Resolve the task-local Docker DNS name here so a
+# user command such as `proxychains smbclient ...` does not fail before the first
+# in-scope connection with "proxy artex-egress-4 has invalid value or is not numeric".
+case $host in
+	*[!0-9.]*)
+		resolved=""
+		if command -v getent >/dev/null 2>&1; then
+			resolved=$(getent ahostsv4 "$host" 2>/dev/null | awk 'NR == 1 { print $1; exit }' || true)
+			if [ -z "$resolved" ]; then
+				resolved=$(getent hosts "$host" 2>/dev/null | awk '$1 ~ /^[0-9.]+$/ { print $1; exit }' || true)
+			fi
+		fi
+		[ -n "$resolved" ] || exec "$real" "$@"
+		host=$resolved
+		;;
+esac
+
 config=${TMPDIR:-/tmp}/artex-proxychains-$$.conf
+cleanup() { rm -f "$config"; }
 umask 077
 cat > "$config" <<EOF
 quiet_mode
@@ -60,10 +89,17 @@ tcp_read_time_out 15000
 [ProxyList]
 socks5 $host $port
 EOF
-trap 'rm -f "$config"' EXIT HUP INT TERM
+trap cleanup EXIT HUP INT TERM
 
-proxychains4 -q -f "$config" "$real" "$@"
+case $self in
+	proxychains|proxychains4)
+		ARTEX_SOCKS_WRAP=off "$real" -f "$config" "$@"
+		;;
+	*)
+		ARTEX_SOCKS_WRAP=off "$proxychains_bin" -q -f "$config" "$real" "$@"
+		;;
+esac
 rc=$?
-rm -f "$config"
+cleanup
 trap - EXIT HUP INT TERM
 exit "$rc"

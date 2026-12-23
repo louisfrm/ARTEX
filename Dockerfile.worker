@@ -138,6 +138,7 @@ COPY worker/artex-socks-wrap /usr/local/lib/artex-socks-wrap
 RUN set -eux; \
     chmod 0755 /usr/local/lib/artex-socks-wrap; \
     for name in \
+      proxychains proxychains4 \
       ldapadd ldapcompare ldapdelete ldapexop ldapmodify ldapmodrdn ldappasswd ldapsearch ldapurl ldapwhoami \
       kadmin kdestroy kinit kpasswd kvno \
       netexec crackmapexec rpcclient smbclient smbcacls smbcquotas smbget smbspool; do \

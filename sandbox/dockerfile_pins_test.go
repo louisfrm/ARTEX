@@ -159,6 +159,7 @@ func TestWorkerDockerfileInstallsConditionalSocksShims(t *testing.T) {
 		"COPY worker/artex-socks-wrap /usr/local/lib/artex-socks-wrap",
 		"chmod 0755 /usr/local/lib/artex-socks-wrap",
 		"ln -sf /usr/local/lib/artex-socks-wrap",
+		"proxychains proxychains4",
 		"ldapsearch",
 		"smbclient",
 		"rpcclient",
@@ -182,7 +183,10 @@ func TestWorkerDockerfileInstallsConditionalSocksShims(t *testing.T) {
 		"ALL_PROXY",
 		"socks5h://",
 		"proxy_dns",
-		"proxychains4 -q -f",
+		"getent ahostsv4",
+		"ARTEX_SOCKS_WRAP=off",
+		"\"$proxychains_bin\" -q -f",
+		"proxychains|proxychains4",
 		"exec \"$real\"",
 	} {
 		if !strings.Contains(script, needle) {
