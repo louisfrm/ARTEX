@@ -2,6 +2,9 @@
 # Runs as uid/gid 10001, read-only rootfs, cap_drop ALL, no-new-privileges,
 # mounted ONLY with /app/data/tasks/<id>:/workspace:rw and connected ONLY to
 # the per-task internal network artex-task-<id>.
+# Override WORKER_RUNTIME_IMAGE at build time for a Kali-based worker without
+# changing the ARTEX wrapper or the stock Debian image's default behavior.
+ARG WORKER_RUNTIME_IMAGE=debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS wrap-build
 WORKDIR /src
 ARG TARGETOS=linux
@@ -49,8 +52,9 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldfl
  && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/adb ./cmd/artex-adb \
  && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/artex-android-surface ./cmd/artex-android-surface
 
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+FROM ${WORKER_RUNTIME_IMAGE}
 ARG TARGETARCH
+ARG WORKER_EXTRA_APT_PACKAGES=""
 # Keep these version/checksum values in sync with Dockerfile.mcp-rea; the
 # Dockerfile pin test checks both images carry the same platform-tools release.
 ARG ANDROID_PLATFORM_TOOLS_VERSION=37.0.3
@@ -63,7 +67,8 @@ RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
       bash ca-certificates curl dnsutils git iputils-ping jq netcat-openbsd \
-      nmap openssh-client perl python3 procps tmux; \
+      nmap openssh-client perl python3 procps tmux \
+      ${WORKER_EXTRA_APT_PACKAGES}; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd -g 10001 exec; \
     useradd -u 10001 -g 10001 -d /home/exec -m -s /bin/bash exec; \
@@ -75,7 +80,8 @@ RUN set -eux; \
 # Pinned Python frida + frida-tools client for Android dynamic instrumentation.
 # Installed from a fully hash-pinned closure with --no-build-isolation so no
 # unverified package or build dependency is fetched; build-only pip/setuptools
-# packages are removed afterwards.
+# packages are removed afterwards. Kali's AD tools use Debian-managed Python
+# packages without pip RECORD files, so pip must not uninstall those packages.
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends python3-pip python3-setuptools python3-wheel; \
@@ -88,7 +94,7 @@ RUN set -eux; \
       "pygments==2.19.1 --hash=sha256:9ea1544ad55cecf4b8242fab6dd35a93bbce657034b0611ee383099054ab6d8c" \
       "websockets==13.1 --hash=sha256:87c6e35319b46b99e168eb98472d6c7d8634ee37750d7693656dc766395df096 --hash=sha256:308e20f22c2c77f3f39caca508e765f8725020b84aa963474e18c59accbf4c02 --hash=sha256:a9a396a6ad26130cdae92ae10c36af09d9bfe6cafe69670fd3b6da9b07b4044f" \
       > /tmp/requirements-frida.txt; \
-    pip3 install --no-cache-dir --break-system-packages --no-build-isolation --require-hashes -r /tmp/requirements-frida.txt; \
+    pip3 install --ignore-installed --no-cache-dir --break-system-packages --no-build-isolation --require-hashes -r /tmp/requirements-frida.txt; \
     rm -f /tmp/requirements-frida.txt; \
     apt-get purge -y --auto-remove python3-pip python3-setuptools python3-wheel; \
     rm -rf /var/lib/apt/lists/*; \

@@ -35,34 +35,59 @@ func TestDockerfileBaseImagesArePinnedByDigest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", f, err)
 		}
+		argDefaults := map[string]string{}
 		stages := map[string]bool{}
 		froms := 0
 		for i, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
 			fields := strings.Fields(line)
-			if len(fields) == 0 || !strings.EqualFold(fields[0], "FROM") {
+			if len(fields) == 0 {
+				continue
+			}
+			if strings.EqualFold(fields[0], "ARG") && len(fields) >= 2 {
+				key, val, ok := strings.Cut(fields[1], "=")
+				if ok {
+					argDefaults[key] = val
+				}
+				continue
+			}
+			if !strings.EqualFold(fields[0], "FROM") {
 				continue
 			}
 			froms++
-			args := fields[1:]
-			for len(args) > 0 && strings.HasPrefix(args[0], "--") {
-				args = args[1:]
+			fromArgs := fields[1:]
+			for len(fromArgs) > 0 && strings.HasPrefix(fromArgs[0], "--") {
+				fromArgs = fromArgs[1:]
 			}
-			if len(args) == 0 {
+			if len(fromArgs) == 0 {
 				t.Errorf("%s:%d: FROM without an image", f, i+1)
 				continue
 			}
-			image := args[0]
+			image := resolveDockerfileImageArg(fromArgs[0], argDefaults)
 			if !stages[strings.ToLower(image)] && image != "scratch" && !digest.MatchString(image) {
 				t.Errorf("%s:%d: FROM %s is not pinned as tag@sha256:<digest>", f, i+1, image)
 			}
-			if len(args) >= 3 && strings.EqualFold(args[1], "AS") {
-				stages[strings.ToLower(args[2])] = true
+			if len(fromArgs) >= 3 && strings.EqualFold(fromArgs[1], "AS") {
+				stages[strings.ToLower(fromArgs[2])] = true
 			}
 		}
 		if froms == 0 {
 			t.Errorf("%s: no FROM line", f)
 		}
 	}
+}
+
+func resolveDockerfileImageArg(image string, args map[string]string) string {
+	if strings.HasPrefix(image, "${") && strings.HasSuffix(image, "}") {
+		if val := args[strings.TrimSuffix(strings.TrimPrefix(image, "${"), "}")]; val != "" {
+			return val
+		}
+	}
+	if strings.HasPrefix(image, "$") {
+		if val := args[strings.TrimPrefix(image, "$")]; val != "" {
+			return val
+		}
+	}
+	return image
 }
 
 // Dockerfile.worker must install the same pinned ffuf release and SHA-256

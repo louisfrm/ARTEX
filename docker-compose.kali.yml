@@ -1,0 +1,20 @@
+# Opt-in Kali-based task worker. Include this overlay AFTER the regular and
+# local private overlays; it only changes future task workers, not the panel.
+services:
+  artex-runner:
+    environment:
+      ARTEX_WORKER_IMAGE: artex-worker:kali
+
+  artex-worker-kali:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+      args:
+        # Official Kali Linux rolling image, pinned to its linux/amd64 manifest.
+        # Re-pin deliberately before rebuilding; do not use mutable :latest.
+        WORKER_RUNTIME_IMAGE: kalilinux/kali-rolling@sha256:8613263b81bb71916fb299ee73fe981c689705984722bc3a37f7b31eae5a73f9
+        # Small AD/network set, not the entire Kali metapackage. Network
+        # controls still apply; raw sockets do not bypass the task proxy.
+        WORKER_EXTRA_APT_PACKAGES: impacket-scripts netexec proxychains4 smbclient ldap-utils
+    image: artex-worker:kali
+    profiles: ["build-only"]

@@ -119,6 +119,28 @@ worker have separate package lists in [the panel Dockerfile](../Dockerfile) and
 [the worker Dockerfile](../Dockerfile.worker). The task egress policy also
 applies to any runtime dependency downloads initiated inside the worker.
 
+### Optional Kali-based worker (linux/amd64)
+
+An opt-in Compose overlay builds the normal ARTEX worker on the official Kali
+rolling base pinned in `docker-compose.kali.yml`. It retains the ARTEX exec
+wrapper, uid 10001, and the runner's per-task Docker isolation; it does **not**
+switch the panel or runner image. The overlay installs a small set of Kali AD
+tools (`impacket-scripts`, `netexec`, `proxychains4`, `smbclient`, `ldap-utils`),
+not the full Kali metapackage. These tools are subject to the same task egress
+scope; tools that use raw sockets need a supported proxy path. Build it with:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.kali.yml \
+  --profile build-only build artex-worker-kali
+```
+
+To select it for **future** tasks, include `-f docker-compose.kali.yml` last in
+the same Compose stack used for the running deployment and recreate only the
+`artex-runner` service. Keep all existing private Compose overlays in their
+original order. To revert, recreate the runner without the Kali overlay; the
+stock `artex-worker:local` remains available. Do not point `ARTEX_WORKER_IMAGE`
+at an unmodified Kali image: it lacks ARTEX's required exec wrapper and tools.
+
 ### Android emulator (optional KVM)
 
 The worker has no `/dev/kvm`, so an Android emulator inside it runs in TCG (software): it works, but slowly. With `ARTEX_WORKER_KVM=on` the runner passes `/dev/kvm` into the worker and adds `ARTEX_WORKER_KVM_GID` as a supplementary group (the device is `root:kvm 0660` on the host and the worker runs as uid 10001). The host must expose the device and the worker image must carry the emulator. Off by default: `/dev/kvm` lets the agent create virtual machines, which widens the sandbox.
