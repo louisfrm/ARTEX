@@ -142,6 +142,55 @@ func TestWorkerDockerfilePinsFfufMatchingMainDockerfile(t *testing.T) {
 	}
 }
 
+// Optional Kali workers install shims for proxy-unaware AD/SMB/Kerberos tools
+// so they use the task SOCKS proxy instead of attempting direct TCP from the
+// isolated worker network. The shims must be conditional and non-invasive for
+// the stock worker image.
+func TestWorkerDockerfileInstallsConditionalSocksShims(t *testing.T) {
+	read := func(f string) string {
+		raw, err := os.ReadFile(filepath.Join("..", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.ReplaceAll(string(raw), "\r\n", "\n")
+	}
+	dockerfile := read("Dockerfile.worker")
+	for _, needle := range []string{
+		"COPY worker/artex-socks-wrap /usr/local/lib/artex-socks-wrap",
+		"chmod 0755 /usr/local/lib/artex-socks-wrap",
+		"ln -sf /usr/local/lib/artex-socks-wrap",
+		"ldapsearch",
+		"smbclient",
+		"rpcclient",
+		"netexec",
+		"/usr/bin/impacket-*",
+	} {
+		if !strings.Contains(dockerfile, needle) {
+			t.Errorf("Dockerfile.worker missing SOCKS shim setup %q", needle)
+		}
+	}
+	scriptPath := filepath.Join("..", "worker", "artex-socks-wrap")
+	info, err := os.Stat(scriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&0o111 == 0 {
+		t.Errorf("%s is not executable", scriptPath)
+	}
+	script := read(filepath.Join("worker", "artex-socks-wrap"))
+	for _, needle := range []string{
+		"ALL_PROXY",
+		"socks5h://",
+		"proxy_dns",
+		"proxychains4 -q -f",
+		"exec \"$real\"",
+	} {
+		if !strings.Contains(script, needle) {
+			t.Errorf("artex-socks-wrap missing %q", needle)
+		}
+	}
+}
+
 // The Skill tool's base directory and ${SKILL_DIR} name the panel skill dir,
 // and in sandbox mode the agent's Bash runs in the worker, so the worker must
 // ship skills at the panel path for skill scripts/ and references/ to resolve.

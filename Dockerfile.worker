@@ -126,6 +126,30 @@ RUN set -eux; \
 COPY --from=wrap-build /out/artex-exec-wrap /usr/local/bin/artex-exec-wrap
 RUN chmod 0755 /usr/local/bin/artex-exec-wrap
 
+# Kali AD/SMB/Kerberos tools such as ldapsearch, smbclient, rpcclient,
+# netexec and impacket open raw TCP sockets and do not honor HTTP_PROXY or
+# ALL_PROXY. In ARTEX workers the task network intentionally has no direct
+# route to lab targets; the only permitted path is the per-task SOCKS proxy on
+# artex-egress-<id>:1080. Install PATH shims only for tools that exist in the
+# selected runtime image. The shim falls back to the real command unless
+# proxychains4 and ALL_PROXY=socks5[h]://... are available, so the stock Debian
+# worker behavior stays unchanged.
+COPY worker/artex-socks-wrap /usr/local/lib/artex-socks-wrap
+RUN set -eux; \
+    chmod 0755 /usr/local/lib/artex-socks-wrap; \
+    for name in \
+      ldapadd ldapcompare ldapdelete ldapexop ldapmodify ldapmodrdn ldappasswd ldapsearch ldapurl ldapwhoami \
+      kadmin kdestroy kinit kpasswd kvno \
+      netexec crackmapexec rpcclient smbclient smbcacls smbcquotas smbget smbspool; do \
+      if [ -x "/usr/bin/$name" ] || [ -x "/bin/$name" ] || [ -x "/usr/sbin/$name" ] || [ -x "/sbin/$name" ]; then \
+        ln -sf /usr/local/lib/artex-socks-wrap "/usr/local/bin/$name"; \
+      fi; \
+    done; \
+    for tool in /usr/bin/impacket-* /bin/impacket-* /usr/sbin/impacket-* /sbin/impacket-*; do \
+      [ -x "$tool" ] || continue; \
+      ln -sf /usr/local/lib/artex-socks-wrap "/usr/local/bin/$(basename "$tool")"; \
+    done
+
 # nmap on the worker PATH is the task-proxy TCP connect scan (cmd/artex-nmap):
 # /usr/local/bin comes before /usr/bin, and the stock /usr/bin/nmap has no route.
 COPY --from=wrap-build /out/artex-nmap /usr/local/bin/nmap

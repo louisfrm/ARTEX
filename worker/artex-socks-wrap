@@ -1,0 +1,69 @@
+#!/bin/sh
+# Route proxy-unaware AD/SMB/Kerberos tools through the per-task SOCKS proxy
+# when a task worker exposes ALL_PROXY=socks5h://artex-egress-<task>:1080.
+# If proxychains or ALL_PROXY is unavailable, fall back to the real tool so the
+# stock worker and non-network subcommands keep their historical behavior.
+set -eu
+
+self=$(basename "$0")
+real=${ARTEX_SOCKS_WRAP_REAL:-}
+if [ -z "$real" ]; then
+	for dir in /usr/bin /bin /usr/sbin /sbin; do
+		if [ -x "$dir/$self" ]; then
+			real=$dir/$self
+			break
+		fi
+	done
+fi
+if [ -z "$real" ] || [ ! -x "$real" ]; then
+	echo "artex-socks-wrap: real command for $self not found" >&2
+	exit 127
+fi
+
+case ${ARTEX_SOCKS_WRAP:-auto} in
+	0|false|FALSE|off|OFF|no|NO)
+		exec "$real" "$@"
+		;;
+esac
+
+proxy=${ARTEX_SOCKS_PROXY:-${ALL_PROXY:-${all_proxy:-}}}
+case $proxy in
+	socks5h://*) proxy=${proxy#socks5h://} ;;
+	socks5://*) proxy=${proxy#socks5://} ;;
+	*) exec "$real" "$@" ;;
+esac
+
+command -v proxychains4 >/dev/null 2>&1 || exec "$real" "$@"
+
+# Drop optional credentials and path/query components. ARTEX task SOCKS proxies
+# are normally unauthenticated container-local endpoints.
+proxy=${proxy%%/*}
+proxy=${proxy#*@}
+host=${proxy%:*}
+port=${proxy##*:}
+host=${host#[}
+host=${host%]}
+case $host in
+	"") exec "$real" "$@" ;;
+esac
+case $port in
+	""|*[!0-9]*) exec "$real" "$@" ;;
+esac
+
+config=${TMPDIR:-/tmp}/artex-proxychains-$$.conf
+umask 077
+cat > "$config" <<EOF
+quiet_mode
+proxy_dns
+tcp_connect_time_out 10000
+tcp_read_time_out 15000
+[ProxyList]
+socks5 $host $port
+EOF
+trap 'rm -f "$config"' EXIT HUP INT TERM
+
+proxychains4 -q -f "$config" "$real" "$@"
+rc=$?
+rm -f "$config"
+trap - EXIT HUP INT TERM
+exit "$rc"
